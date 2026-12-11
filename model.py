@@ -548,3 +548,99 @@ def apply_inference(x, scale, shift):
             f"but received a {x.dim()}-D tensor."
         )
 
+# Step 7 - scale_invariance
+def scale_invariance(u, W, a, r):
+    """
+    Measure the scale invariance of a batch-normalized layer.
+
+    Compares the forward outputs, input gradients, and weight
+    gradients when the weight matrix is multiplied by a positive
+    scalar.
+
+    Args:
+        u (torch.Tensor): Input mini-batch of shape (m, n_in).
+        W (torch.Tensor): Weight matrix of shape (d, n_in).
+        a (float): Positive scaling factor.
+        r (torch.Tensor): Fixed tensor of shape (m, d) used
+            to define the scalar loss.
+
+    Returns:
+        tuple:
+            max_diff (float): Largest absolute difference between
+                the two forward outputs.
+            input_ratio (float): Ratio of input-gradient norms
+                for the scaled and original weight matrices.
+            weight_ratio (float): Ratio of weight-gradient norms
+                for the scaled and original weight matrices.
+    """
+    if a <= 0:
+        raise ValueError("The scaling factor a must be positive.")
+
+    # Run one experiment using a fresh input and weight matrix.
+    def run_experiment(matrix):
+        # Create fresh leaf tensors that require gradients.
+        u_leaf = u.detach().clone().requires_grad_(True)
+        M_leaf = matrix.detach().clone().requires_grad_(True)
+
+        # Compute the linear transformation.
+        z = u_leaf @ M_leaf.T
+
+        # Initialize gamma and beta as required.
+        d = M_leaf.shape[0]
+
+        gamma = torch.ones(
+            d,
+            dtype=u.dtype,
+            device=u.device
+        )
+
+        beta = torch.zeros(
+            d,
+            dtype=u.dtype,
+            device=u.device
+        )
+
+        # Apply Batch Normalization with eps=0.0.
+        y, _ = batch_norm_forward(
+            z,
+            gamma,
+            beta,
+            eps=0.0
+        )
+
+        # Compute the scalar loss.
+        loss = (y * r).sum()
+
+        # Calculate gradients with respect to input and weights.
+        loss.backward()
+
+        # Return outputs and gradients.
+        return (
+            y.detach(),
+            u_leaf.grad.detach(),
+            M_leaf.grad.detach()
+        )
+
+    # Experiment 1: Original weight matrix W.
+    y_original, du_original, dW_original = run_experiment(W)
+
+    # Experiment 2: Scaled weight matrix a * W.
+    y_scaled, du_scaled, dW_scaled = run_experiment(a * W)
+
+    # Measure the maximum absolute difference between outputs.
+    max_diff = (y_original - y_scaled).abs().max().item()
+
+    # Compare the norms of the input gradients.
+    input_ratio = (
+        torch.linalg.vector_norm(du_scaled)
+        / torch.linalg.vector_norm(du_original)
+    ).item()
+
+    # Compare the norms of the weight gradients.
+    weight_ratio = (
+        torch.linalg.vector_norm(dW_scaled)
+        / torch.linalg.vector_norm(dW_original)
+    ).item()
+
+    return max_diff, input_ratio, weight_ratio
+
