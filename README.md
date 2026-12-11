@@ -21,6 +21,7 @@ python scaffold.py
 - [x] **9.** MLP
 - [x] **10.** train
 - [x] **11.** compare_bn
+- [x] **12.** learning_rate_study
 
 ---
 

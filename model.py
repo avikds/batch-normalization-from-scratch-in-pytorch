@@ -1238,3 +1238,101 @@ def compare_bn(
         "bn": bn_result
     }
 
+# Step 12 - learning_rate_study
+import math
+
+
+def learning_rate_study(
+    data,
+    base_lr=0.1,
+    factors=(1, 5, 30),
+    steps=1000,
+    seed=0
+):
+    """
+    Compare learning-rate sensitivity of MLP networks with
+    and without Batch Normalization.
+
+    Each network is trained using ReLU activation at different
+    multiples of the base learning rate.
+
+    Args:
+        data (dict): MNIST dataset containing training and test data.
+        base_lr (float): Base learning rate.
+        factors (tuple): Multipliers applied to the base learning rate.
+        steps (int): Number of SGD optimization steps per experiment.
+        seed (int): Random seed for reproducibility.
+
+    Returns:
+        dict: Results organized by network type and learning-rate
+            multiplier.
+
+            Structure:
+            {
+                "baseline": {
+                    factor: {
+                        "acc": float,
+                        "diverged": bool
+                    }
+                },
+                "bn": {
+                    factor: {
+                        "acc": float,
+                        "diverged": bool
+                    }
+                }
+            }
+    """
+    # Store the experimental results.
+    results = {
+        "baseline": {},
+        "bn": {}
+    }
+
+    # Compare networks without and with Batch Normalization.
+    configurations = (
+        ("baseline", False),
+        ("bn", True)
+    )
+
+    for name, use_bn in configurations:
+
+        # Run an independent experiment for each learning-rate factor.
+        for f in factors:
+
+            # Reset the random seed before model initialization.
+            torch.manual_seed(seed)
+
+            # Build the three-hidden-layer ReLU network.
+            model = MLP(
+                bn=use_bn,
+                activation="relu"
+            )
+
+            # Calculate the effective learning rate.
+            lr = base_lr * f
+
+            # Train the model and record its training history.
+            history = train(
+                model,
+                data,
+                steps=steps,
+                lr=lr,
+                seed=seed,
+                eval_every=steps
+            )
+
+            # Retrieve the final training loss.
+            final_loss = history["loss"][-1]
+
+            # Determine whether the training diverged.
+            diverged = not math.isfinite(final_loss)
+
+            # Record final test accuracy and divergence status.
+            results[name][f] = {
+                "acc": history["acc"][-1],
+                "diverged": diverged
+            }
+
+    return results
+
