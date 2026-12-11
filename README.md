@@ -12,6 +12,7 @@ python scaffold.py
 
 - [x] **1.** bias_drift
 - [x] **2.** batch_norm_forward
+- [x] **3.** batch_norm_backward
 
 ---
 

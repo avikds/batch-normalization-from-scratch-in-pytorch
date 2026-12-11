@@ -106,3 +106,116 @@ def batch_norm_forward(x, gamma, beta, eps=1e-5):
 
     return y, cache
 
+# Step 3 - batch_norm_backward
+def batch_norm_backward(dy, x, gamma, cache, eps=1e-5):
+    """
+    Compute the backward pass of the Batch Normalizing Transform
+    using the chain rule.
+
+    Args:
+        dy (torch.Tensor): Gradient of the loss with respect to y,
+            of shape (m, d).
+        x (torch.Tensor): Original input tensor, of shape (m, d).
+        gamma (torch.Tensor): Learnable scale parameter,
+            of shape (d,).
+        cache (tuple): Contains (xhat, mu, var) from the forward pass.
+        eps (float): Small constant for numerical stability.
+
+    Returns:
+        tuple:
+            dx (torch.Tensor): Gradient with respect to x, shape (m, d).
+            dgamma (torch.Tensor): Gradient with respect to gamma,
+                shape (d,).
+            dbeta (torch.Tensor): Gradient with respect to beta,
+                shape (d,).
+    """
+    # Retrieve cached values from the forward pass.
+    xhat, mu, var = cache
+
+    # Number of examples in the mini-batch.
+    m = x.shape[0]
+
+    # Compute the centered input.
+    centered = x - mu
+
+    # Calculate the inverse standard deviation.
+    inv_std = torch.rsqrt(var + eps)
+
+    # Gradient with respect to the normalized input.
+    dxhat = dy * gamma
+
+    # Gradient with respect to the mini-batch variance.
+    dvar = (
+        dxhat * centered * (-0.5) * inv_std.pow(3)
+    ).sum(dim=0)
+
+    # Gradient with respect to the mini-batch mean.
+    dmu = (
+        (dxhat * (-inv_std)).sum(dim=0)
+        + dvar * (-2.0 * centered / m).sum(dim=0)
+    )
+
+    # Gradient with respect to the original input.
+    dx = (
+        dxhat * inv_std
+        + dvar * (2.0 * centered / m)
+        + dmu / m
+    )
+
+    # Gradients with respect to the learnable scale and shift.
+    dgamma = (dy * xhat).sum(dim=0)
+    dbeta = dy.sum(dim=0)
+
+    return dx, dgamma, dbeta
+
+
+class BatchNormFn(torch.autograd.Function):
+    """
+    Custom PyTorch autograd function for Batch Normalization.
+
+    Uses the manually implemented forward and backward passes.
+    """
+
+    @staticmethod
+    def forward(ctx, x, gamma, beta, eps=1e-5):
+        """
+        Execute the Batch Normalizing Transform and save
+        intermediate values required for the backward pass.
+        """
+        # Perform the forward pass using the previous step's function.
+        y, cache = batch_norm_forward(x, gamma, beta, eps)
+
+        # Unpack cached intermediate values.
+        xhat, mu, var = cache
+
+        # Save tensors required for gradient computation.
+        ctx.save_for_backward(x, gamma, xhat, mu, var)
+
+        # Save epsilon for use during the backward pass.
+        ctx.eps = eps
+
+        return y
+
+    @staticmethod
+    def backward(ctx, dy):
+        """
+        Execute the manually implemented backward pass.
+
+        Returns one gradient for each input to forward.
+        """
+        # Retrieve saved tensors.
+        x, gamma, xhat, mu, var = ctx.saved_tensors
+
+        # Compute gradients using the manual chain-rule implementation.
+        dx, dgamma, dbeta = batch_norm_backward(
+            dy,
+            x,
+            gamma,
+            (xhat, mu, var),
+            ctx.eps
+        )
+
+        # Return gradients corresponding to:
+        # x, gamma, beta, and eps respectively.
+        return dx, dgamma, dbeta, None
+
