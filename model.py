@@ -488,3 +488,63 @@ def population_statistics(model, batches):
 
     return model
 
+# Step 6 - inference_transform
+def inference_transform(bn):
+    """
+    Convert a frozen BatchNorm layer into an equivalent linear
+    transformation using its population statistics.
+
+    Args:
+        bn (BatchNorm): BatchNorm layer with estimated running
+            mean and variance.
+
+    Returns:
+        tuple:
+            scale (torch.Tensor): Effective scale per activation.
+            shift (torch.Tensor): Effective shift per activation.
+    """
+    # Perform the transformation without tracking gradients.
+    with torch.no_grad():
+
+        # Compute the effective scale for each activation.
+        scale = bn.gamma / torch.sqrt(bn.running_var + bn.eps)
+
+        # Compute the effective shift for each activation.
+        shift = bn.beta - scale * bn.running_mean
+
+    return scale, shift
+
+
+def apply_inference(x, scale, shift):
+    """
+    Apply the folded BatchNorm inference transformation.
+
+    Supports fully connected inputs of shape (m, d) and
+    convolutional inputs of shape (m, C, H, W).
+
+    Args:
+        x (torch.Tensor): Input tensor.
+        scale (torch.Tensor): Effective scale per activation.
+        shift (torch.Tensor): Effective shift per activation.
+
+    Returns:
+        torch.Tensor: Transformed output with the same shape as x.
+    """
+    if x.dim() == 2:
+        # Fully connected input: broadcast across the batch dimension.
+        return scale * x + shift
+
+    elif x.dim() == 4:
+        # Convolutional input: reshape parameters to broadcast
+        # independently across batch and spatial dimensions.
+        scale = scale.view(1, -1, 1, 1)
+        shift = shift.view(1, -1, 1, 1)
+
+        return scale * x + shift
+
+    else:
+        raise ValueError(
+            "Expected a 2-D or 4-D input tensor, "
+            f"but received a {x.dim()}-D tensor."
+        )
+

@@ -15,6 +15,7 @@ python scaffold.py
 - [x] **3.** batch_norm_backward
 - [x] **4.** BatchNorm
 - [x] **5.** population_statistics
+- [x] **6.** inference_transform
 
 ---
 
