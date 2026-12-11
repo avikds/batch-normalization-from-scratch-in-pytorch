@@ -66,3 +66,43 @@ def bias_drift(u, target, steps, lr, inside):
 
     return b_values, losses
 
+# Step 2 - batch_norm_forward
+def batch_norm_forward(x, gamma, beta, eps=1e-5):
+    """
+    Apply the Batch Normalizing Transform to a mini-batch.
+
+    Normalization is performed independently for each activation
+    (column) across the mini-batch.
+
+    Args:
+        x (torch.Tensor): Input tensor of shape (m, d).
+        gamma (torch.Tensor): Learnable scale parameter of shape (d,).
+        beta (torch.Tensor): Learnable shift parameter of shape (d,).
+        eps (float): Small constant for numerical stability.
+
+    Returns:
+        tuple:
+            y (torch.Tensor): Normalized, scaled, and shifted output
+                of shape (m, d).
+            cache (tuple): Contains (xhat, mu, var), where:
+                xhat: Normalized input of shape (m, d).
+                mu: Mini-batch mean of shape (d,).
+                var: Mini-batch variance of shape (d,).
+    """
+    # Compute the mini-batch mean for each activation.
+    mu = x.mean(dim=0)
+
+    # Compute the mini-batch variance using division by m.
+    var = ((x - mu) ** 2).mean(dim=0)
+
+    # Normalize each activation using the mini-batch statistics.
+    xhat = (x - mu) / torch.sqrt(var + eps)
+
+    # Apply the learnable scale and shift parameters.
+    y = gamma * xhat + beta
+
+    # Cache intermediate values for the backward pass.
+    cache = (xhat, mu, var)
+
+    return y, cache
+
