@@ -219,3 +219,158 @@ class BatchNormFn(torch.autograd.Function):
         # x, gamma, beta, and eps respectively.
         return dx, dgamma, dbeta, None
 
+# Step 4 - BatchNorm
+import torch.nn as nn
+
+
+class BatchNorm(nn.Module):
+    """
+    Batch Normalization layer supporting fully connected and
+    convolutional inputs.
+
+    During training, the layer normalizes inputs using mini-batch
+    statistics and updates running population statistics.
+
+    During evaluation, it uses the accumulated running statistics.
+    """
+
+    def __init__(self, num_features, eps=1e-5, momentum=0.1):
+        """
+        Initialize learnable parameters and running statistics.
+
+        Args:
+            num_features (int): Number of features or channels.
+            eps (float): Small constant for numerical stability.
+            momentum (float): Momentum used to update running statistics.
+        """
+        super().__init__()
+
+        self.eps = eps
+        self.momentum = momentum
+
+        # Learnable scale and shift parameters.
+        self.gamma = nn.Parameter(torch.ones(num_features))
+        self.beta = nn.Parameter(torch.zeros(num_features))
+
+        # Running population statistics used during evaluation.
+        self.register_buffer(
+            "running_mean",
+            torch.zeros(num_features)
+        )
+        self.register_buffer(
+            "running_var",
+            torch.ones(num_features)
+        )
+
+        # Store the most recently observed mini-batch statistics.
+        self.batch_mean = None
+        self.batch_var = None
+        self.batch_size = 0
+
+    def forward(self, x):
+        """
+        Apply Batch Normalization to a 2-D or 4-D input tensor.
+
+        Args:
+            x (torch.Tensor): Input tensor of shape (m, d) or
+                (m, C, H, W).
+
+        Returns:
+            torch.Tensor: Batch-normalized output with the same
+                shape as the input.
+        """
+        # Identify whether the input is convolutional.
+        is_conv = x.dim() == 4
+
+        if is_conv:
+            # Move channels to the last dimension and flatten
+            # spatial positions into additional observations.
+            batch_size, channels, height, width = x.shape
+
+            flat = (
+                x.permute(0, 2, 3, 1)
+                 .reshape(-1, channels)
+            )
+
+        elif x.dim() == 2:
+            # Fully connected input is already in (m, d) format.
+            flat = x
+
+        else:
+            raise ValueError(
+                "BatchNorm expects a 2-D or 4-D input tensor."
+            )
+
+        # Number of observations used to compute each feature's
+        # mini-batch statistics.
+        n = flat.shape[0]
+
+        if self.training:
+            # Apply the custom Batch Normalization autograd function.
+            y = BatchNormFn.apply(
+                flat,
+                self.gamma,
+                self.beta,
+                self.eps
+            )
+
+            # Calculate and update running statistics without
+            # tracking these operations in the computational graph.
+            with torch.no_grad():
+
+                # Mini-batch mean for each feature.
+                batch_mean = flat.mean(dim=0)
+
+                # Mini-batch variance, calculated using division by n.
+                batch_var = (
+                    (flat - batch_mean) ** 2
+                ).mean(dim=0)
+
+                # Save the current mini-batch statistics.
+                self.batch_mean = batch_mean
+                self.batch_var = batch_var
+                self.batch_size = n
+
+                # Convert the biased mini-batch variance into
+                # an unbiased estimate for the running variance.
+                if n > 1:
+                    unbiased_var = batch_var * n / (n - 1)
+                else:
+                    raise ValueError(
+                        "Training BatchNorm requires at least "
+                        "two observations per feature."
+                    )
+
+                # Update the running population mean.
+                self.running_mean.mul_(
+                    1.0 - self.momentum
+                ).add_(
+                    self.momentum * batch_mean
+                )
+
+                # Update the running population variance.
+                self.running_var.mul_(
+                    1.0 - self.momentum
+                ).add_(
+                    self.momentum * unbiased_var
+                )
+
+        else:
+            # Evaluation mode: use stored running statistics.
+            # No mini-batch statistics or running averages are updated.
+            y = (
+                self.gamma
+                * (flat - self.running_mean)
+                / torch.sqrt(self.running_var + self.eps)
+                + self.beta
+            )
+
+        # Restore the original convolutional tensor layout.
+        if is_conv:
+            y = (
+                y.reshape(batch_size, height, width, channels)
+                 .permute(0, 3, 1, 2)
+            )
+
+        return y
+
