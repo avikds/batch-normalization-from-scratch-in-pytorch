@@ -1085,3 +1085,156 @@ def train(
 
     return history
 
+# Step 11 - compare_bn
+def steps_to_reach(history, target):
+    """
+    Find the first checkpoint at which test accuracy reaches
+    or exceeds the specified target.
+
+    Args:
+        history (dict): Training history containing 'step' and 'acc'.
+        target (float): Target test accuracy.
+
+    Returns:
+        int or None: First checkpoint step reaching the target,
+            or None if the target is never reached.
+    """
+    # Check accuracy at each recorded checkpoint.
+    for step, acc in zip(history["step"], history["acc"]):
+
+        # Return the first step satisfying the target.
+        if acc >= target:
+            return step
+
+    # Return None if the target was never reached.
+    return None
+
+
+def distribution_shift(history):
+    """
+    Measure the average absolute change in the tracked activation
+    percentiles between consecutive evaluation checkpoints.
+
+    Args:
+        history (dict): Training history containing 'pct',
+            where each checkpoint has three activation percentiles.
+
+    Returns:
+        float: Mean absolute change across all consecutive
+            checkpoints and all three percentiles.
+            Returns 0.0 when fewer than two checkpoints exist.
+    """
+    # Convert the recorded percentile values into a tensor.
+    pct = torch.tensor(history["pct"], dtype=torch.float64)
+
+    # There is no distribution shift with fewer than two
+    # recorded checkpoints.
+    if pct.shape[0] < 2:
+        return 0.0
+
+    # Calculate absolute changes between consecutive checkpoints.
+    changes = torch.abs(pct[1:] - pct[:-1])
+
+    # Return the mean absolute change as a Python float.
+    return changes.mean().item()
+
+
+def compare_bn(
+    data,
+    steps=3000,
+    lr=0.1,
+    seed=0,
+    eval_every=250,
+    target=0.8
+):
+    """
+    Compare an MLP without Batch Normalization against an MLP
+    with Batch Normalization on the MNIST dataset.
+
+    Both networks use the same random seed and mini-batch sampling
+    sequence for a fair experimental comparison.
+
+    Args:
+        data (dict): MNIST dataset containing training and test data.
+        steps (int): Number of SGD optimization steps.
+        lr (float): Learning rate.
+        seed (int): Random seed for reproducibility.
+        eval_every (int): Evaluation interval.
+        target (float): Target test accuracy.
+
+    Returns:
+        dict: Results for the baseline and BatchNorm networks.
+            Each result contains:
+                history: Complete training history.
+                final_acc: Final recorded test accuracy.
+                steps_to_target: First checkpoint reaching target.
+                shift: Mean activation distribution shift.
+    """
+
+    # ---------------------------------------------------------
+    # 1. Train the baseline network without Batch Normalization.
+    # ---------------------------------------------------------
+
+    # Set the random seed before initializing the network.
+    torch.manual_seed(seed)
+
+    baseline_model = MLP(bn=False)
+
+    # Train using the specified seed and evaluation interval.
+    baseline_history = train(
+        baseline_model,
+        data,
+        steps=steps,
+        lr=lr,
+        seed=seed,
+        eval_every=eval_every
+    )
+
+    # Summarize the baseline network's results.
+    baseline_result = {
+        "history": baseline_history,
+        "final_acc": baseline_history["acc"][-1],
+        "steps_to_target": steps_to_reach(
+            baseline_history,
+            target
+        ),
+        "shift": distribution_shift(baseline_history)
+    }
+
+    # ---------------------------------------------------------
+    # 2. Train the network with Batch Normalization.
+    # ---------------------------------------------------------
+
+    # Reset the seed so both networks use reproducible
+    # initialization and the same training mini-batches.
+    torch.manual_seed(seed)
+
+    bn_model = MLP(bn=True)
+
+    # Train the BatchNorm network using identical settings.
+    bn_history = train(
+        bn_model,
+        data,
+        steps=steps,
+        lr=lr,
+        seed=seed,
+        eval_every=eval_every
+    )
+
+    # Summarize the BatchNorm network's results.
+    bn_result = {
+        "history": bn_history,
+        "final_acc": bn_history["acc"][-1],
+        "steps_to_target": steps_to_reach(
+            bn_history,
+            target
+        ),
+        "shift": distribution_shift(bn_history)
+    }
+
+    # Return both experimental results.
+    return {
+        "baseline": baseline_result,
+        "bn": bn_result
+    }
+

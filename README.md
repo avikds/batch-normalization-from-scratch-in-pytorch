@@ -20,6 +20,7 @@ python scaffold.py
 - [x] **8.** load_mnist
 - [x] **9.** MLP
 - [x] **10.** train
+- [x] **11.** compare_bn
 
 ---
 
