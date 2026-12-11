@@ -644,3 +644,93 @@ def scale_invariance(u, W, a, r):
 
     return max_diff, input_ratio, weight_ratio
 
+# Step 8 - load_mnist
+import os
+import tempfile
+import urllib.request
+import numpy as np
+
+
+def load_mnist(n_train=60000, n_test=10000):
+    """
+    Load MNIST as binary images for classification.
+
+    Downloads the MNIST dataset if it is not already available
+    in the system's temporary directory.
+
+    Each image is converted into a binary vector of 784 values:
+    pixels greater than 127 become 1.0, and all others become 0.0.
+
+    Args:
+        n_train (int): Number of training images to load.
+        n_test (int): Number of test images to load.
+
+    Returns:
+        dict: A dictionary containing:
+            x_train: Training images of shape (n_train, 784),
+                     dtype torch.float32.
+            y_train: Training labels, dtype torch.long.
+            x_test: Test images of shape (n_test, 784),
+                    dtype torch.float32.
+            y_test: Test labels, dtype torch.long.
+    """
+    # URL of the MNIST dataset.
+    url = (
+        "https://storage.googleapis.com/"
+        "tensorflow/tf-keras-datasets/mnist.npz"
+    )
+
+    # Store the dataset in the system's temporary directory.
+    data_path = os.path.join(
+        tempfile.gettempdir(),
+        "mnist.npz"
+    )
+
+    # Download the dataset only if it does not already exist.
+    if not os.path.exists(data_path):
+        urllib.request.urlretrieve(url, data_path)
+
+    # Load the dataset using NumPy.
+    with np.load(data_path) as data:
+
+        # Select the first n_train training images and labels.
+        x_train = data["x_train"][:n_train]
+        y_train = data["y_train"][:n_train]
+
+        # Select the first n_test test images and labels.
+        x_test = data["x_test"][:n_test]
+        y_test = data["y_test"][:n_test]
+
+    # Convert grayscale training images into binary images.
+    # Pixels above 127 become 1.0; all others become 0.0.
+    x_train = (x_train > 127).astype(np.float32)
+
+    # Flatten each training image from (28, 28) into (784,).
+    x_train = x_train.reshape(-1, 784)
+
+    # Convert grayscale test images into binary images.
+    x_test = (x_test > 127).astype(np.float32)
+
+    # Flatten each test image into 784 features.
+    x_test = x_test.reshape(-1, 784)
+
+    # Convert images into PyTorch float32 tensors.
+    x_train = torch.from_numpy(x_train)
+    x_test = torch.from_numpy(x_test)
+
+    # Convert labels into PyTorch long tensors.
+    y_train = torch.from_numpy(
+        y_train.astype(np.int64)
+    )
+    y_test = torch.from_numpy(
+        y_test.astype(np.int64)
+    )
+
+    # Return the dataset in the required dictionary format.
+    return {
+        "x_train": x_train,
+        "y_train": y_train,
+        "x_test": x_test,
+        "y_test": y_test
+    }
+
