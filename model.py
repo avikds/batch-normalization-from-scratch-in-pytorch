@@ -867,3 +867,221 @@ class MLP(nn.Module):
         # Produce the final classification logits.
         return self.out(x)
 
+# Step 10 - train
+import copy
+import torch.nn.functional as F
+
+
+def accuracy(model, x, y):
+    """
+    Calculate classification accuracy on a dataset.
+
+    The model is temporarily switched to evaluation mode.
+    After evaluation, it is returned to training mode.
+
+    Args:
+        model (nn.Module): Neural network to evaluate.
+        x (torch.Tensor): Input features.
+        y (torch.Tensor): Ground-truth labels.
+
+    Returns:
+        float: Fraction of correctly classified examples.
+    """
+    # Switch to evaluation mode.
+    model.eval()
+
+    # Evaluate without computing gradients.
+    with torch.no_grad():
+        logits = model(x)
+
+        # Get the predicted class for each example.
+        predictions = logits.argmax(dim=1)
+
+        # Calculate the fraction of correct predictions.
+        acc = (predictions == y).float().mean().item()
+
+    # Restore training mode.
+    model.train()
+
+    return float(acc)
+
+
+def train(
+    model,
+    data,
+    steps,
+    lr,
+    batch_size=60,
+    seed=0,
+    eval_every=500,
+    probe_size=500
+):
+    """
+    Train a neural network using mini-batch stochastic gradient
+    descent and track accuracy, activation percentiles, and loss.
+
+    At each evaluation checkpoint, metrics are recorded before
+    performing the corresponding optimization update.
+
+    Args:
+        model (nn.Module): Neural network to train.
+        data (dict): Dataset containing x_train, y_train,
+            x_test, and y_test.
+        steps (int): Number of SGD optimization steps.
+        lr (float): Learning rate.
+        batch_size (int): Number of examples per mini-batch.
+        seed (int): Random seed for mini-batch sampling.
+        eval_every (int): Interval between evaluation checkpoints.
+        probe_size (int): Number of test examples used to measure
+            activation percentiles.
+
+    Returns:
+        dict: Training history containing:
+            step: Evaluation checkpoint steps.
+            acc: Test accuracy at each checkpoint.
+            pct: Activation percentiles (15th, 50th, 85th)
+                at each checkpoint.
+            loss: Training loss after every SGD update.
+    """
+    # Validate training configuration.
+    if steps < 0:
+        raise ValueError("steps must be non-negative.")
+
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive.")
+
+    if eval_every <= 0:
+        raise ValueError("eval_every must be positive.")
+
+    if probe_size <= 0:
+        raise ValueError("probe_size must be positive.")
+
+    # Retrieve the training data.
+    x_train = data["x_train"]
+    y_train = data["y_train"]
+
+    # Retrieve the test data.
+    x_test = data["x_test"]
+    y_test = data["y_test"]
+
+    # Number of training examples.
+    n_train = x_train.shape[0]
+
+    if n_train == 0:
+        raise ValueError("The training dataset cannot be empty.")
+
+    # Create a seeded generator for reproducible mini-batch sampling.
+    g = torch.Generator().manual_seed(seed)
+
+    # Initialize the optimizer using plain SGD.
+    optimizer = torch.optim.SGD(
+        model.parameters(),
+        lr=lr
+    )
+
+    # Store the training and evaluation history.
+    history = {
+        "step": [],
+        "acc": [],
+        "pct": [],
+        "loss": []
+    }
+
+    # Ensure the model starts in training mode.
+    model.train()
+
+    # Iterate from step 0 through the final step.
+    # Evaluation checkpoints are recorded before updates.
+    for t in range(steps + 1):
+
+        # Evaluate at regular intervals and at the final step.
+        if t % eval_every == 0 or t == steps:
+
+            # Record the current optimization step.
+            history["step"].append(t)
+
+            # Evaluate test accuracy.
+            test_acc = accuracy(
+                model,
+                x_test,
+                y_test
+            )
+
+            history["acc"].append(test_acc)
+
+            # Create an independent copy of the model for probing.
+            # This prevents probe forward passes from changing
+            # the original model's running BatchNorm statistics.
+            probe_model = copy.deepcopy(model)
+            probe_model.train()
+
+            # Use the first probe_size test images.
+            probe_x = x_test[:probe_size]
+
+            # Collect activation inputs without computing gradients.
+            with torch.no_grad():
+
+                # Forward pass through the copied model.
+                probe_model(probe_x)
+
+                # Extract the input to the first neuron of the
+                # last hidden layer's nonlinearity.
+                probe_values = (
+                    probe_model.nonlin_inputs[-1][:, 0]
+                )
+
+                # Calculate the 15th, 50th, and 85th percentiles.
+                percentiles = torch.quantile(
+                    probe_values,
+                    torch.tensor(
+                        [0.15, 0.50, 0.85],
+                        dtype=probe_values.dtype,
+                        device=probe_values.device
+                    )
+                )
+
+            # Store the percentiles as three Python floats.
+            history["pct"].append(
+                percentiles.cpu().tolist()
+            )
+
+        # Do not perform an additional update after the final
+        # evaluation checkpoint.
+        if t == steps:
+            break
+
+        # Draw a mini-batch of randomly selected training indices.
+        indices = torch.randint(
+            0,
+            n_train,
+            (batch_size,),
+            generator=g
+        )
+
+        # Retrieve the corresponding mini-batch.
+        x_batch = x_train[indices]
+        y_batch = y_train[indices]
+
+        # Clear gradients from the previous optimization step.
+        optimizer.zero_grad()
+
+        # Forward pass to obtain classification logits.
+        logits = model(x_batch)
+
+        # Calculate cross-entropy classification loss.
+        loss = F.cross_entropy(
+            logits,
+            y_batch
+        )
+
+        # Backpropagate the loss.
+        loss.backward()
+
+        # Update model parameters using SGD.
+        optimizer.step()
+
+        # Record the loss after this optimization step.
+        history["loss"].append(loss.item())
+
+    return history
+

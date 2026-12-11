@@ -19,6 +19,7 @@ python scaffold.py
 - [x] **7.** scale_invariance
 - [x] **8.** load_mnist
 - [x] **9.** MLP
+- [x] **10.** train
 
 ---
 
