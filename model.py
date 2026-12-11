@@ -734,3 +734,136 @@ def load_mnist(n_train=60000, n_test=10000):
         "y_test": y_test
     }
 
+# Step 9 - MLP
+class MLP(nn.Module):
+    """
+    Multilayer Perceptron for the MNIST classification experiment.
+
+    Supports optional Batch Normalization before each hidden-layer
+    activation and provides sigmoid or ReLU activation functions.
+    """
+
+    def __init__(
+        self,
+        bn=False,
+        activation="sigmoid",
+        depth=3,
+        width=100,
+        init_std=0.1
+    ):
+        """
+        Initialize the MLP architecture and its parameters.
+
+        Args:
+            bn (bool): Whether to apply Batch Normalization
+                before each hidden-layer activation.
+            activation (str): Hidden-layer activation function,
+                either "sigmoid" or "relu".
+            depth (int): Number of hidden layers.
+            width (int): Number of neurons in each hidden layer.
+            init_std (float): Standard deviation for Gaussian
+                weight initialization.
+        """
+        super().__init__()
+
+        # Validate the activation function.
+        if activation not in ("sigmoid", "relu"):
+            raise ValueError(
+                "activation must be either 'sigmoid' or 'relu'."
+            )
+
+        if depth < 1:
+            raise ValueError("depth must be at least 1.")
+
+        if width < 1:
+            raise ValueError("width must be at least 1.")
+
+        # Store the network configuration.
+        self.bn = bn
+        self.activation = activation
+        self.depth = depth
+        self.width = width
+
+        # Create the hidden linear layers.
+        # The first layer accepts 784 input features.
+        # Subsequent layers accept width input features.
+        # When Batch Normalization is enabled, hidden layers
+        # do not use biases.
+        self.linears = nn.ModuleList()
+
+        for i in range(depth):
+            in_features = 784 if i == 0 else width
+
+            self.linears.append(
+                nn.Linear(
+                    in_features,
+                    width,
+                    bias=not bn
+                )
+            )
+
+        # Create one BatchNorm layer for each hidden layer
+        # when Batch Normalization is enabled.
+        self.norms = nn.ModuleList()
+
+        if bn:
+            self.norms = nn.ModuleList(
+                [BatchNorm(width) for _ in range(depth)]
+            )
+
+        # Output layer: 10 classes corresponding to MNIST digits.
+        self.out = nn.Linear(width, 10)
+
+        # Initialize all hidden-layer and output-layer weights
+        # from a Gaussian distribution N(0, init_std^2).
+        # Initialize all available biases to zero.
+        for layer in list(self.linears) + [self.out]:
+
+            nn.init.normal_(
+                layer.weight,
+                mean=0.0,
+                std=init_std
+            )
+
+            if layer.bias is not None:
+                nn.init.zeros_(layer.bias)
+
+        # Store the inputs to each hidden-layer nonlinearity.
+        self.nonlin_inputs = []
+
+    def forward(self, x):
+        """
+        Perform the forward pass through the MLP.
+
+        Args:
+            x (torch.Tensor): Input images of shape (m, 784).
+
+        Returns:
+            torch.Tensor: Classification logits of shape (m, 10).
+        """
+        # Create a fresh list to record the input of every
+        # hidden-layer nonlinearity during this forward pass.
+        self.nonlin_inputs = []
+
+        # Process each hidden layer.
+        for i, linear in enumerate(self.linears):
+
+            # Apply the linear transformation.
+            x = linear(x)
+
+            # Apply Batch Normalization when enabled.
+            if self.bn:
+                x = self.norms[i](x)
+
+            # Record the input before applying the activation.
+            self.nonlin_inputs.append(x)
+
+            # Apply the selected activation function.
+            if self.activation == "sigmoid":
+                x = torch.sigmoid(x)
+            else:
+                x = torch.relu(x)
+
+        # Produce the final classification logits.
+        return self.out(x)
+

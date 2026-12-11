@@ -18,6 +18,7 @@ python scaffold.py
 - [x] **6.** inference_transform
 - [x] **7.** scale_invariance
 - [x] **8.** load_mnist
+- [x] **9.** MLP
 
 ---
 
