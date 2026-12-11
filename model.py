@@ -374,3 +374,117 @@ class BatchNorm(nn.Module):
 
         return y
 
+# Step 5 - population_statistics
+def population_statistics(model, batches):
+    """
+    Estimate population statistics for every BatchNorm layer
+    by evaluating the model over multiple training batches.
+
+    The running mean is calculated as the average of the
+    mini-batch means.
+
+    The running variance is calculated as the average of the
+    unbiased mini-batch variances.
+
+    Args:
+        model (nn.Module): Model containing BatchNorm layers.
+        batches (list): List of input tensors with the same
+            number of rows.
+
+    Returns:
+        nn.Module: The model with updated population statistics
+            in evaluation mode.
+    """
+    if not batches:
+        raise ValueError("batches must contain at least one batch.")
+
+    # Find all BatchNorm layers in the model.
+    bn_layers = [
+        module
+        for module in model.modules()
+        if isinstance(module, BatchNorm)
+    ]
+
+    # Store the batch statistics collected for each BatchNorm layer.
+    statistics = {
+        layer: {
+            "means": [],
+            "unbiased_vars": []
+        }
+        for layer in bn_layers
+    }
+
+    # Put the model into training mode.
+    model.train()
+
+    # Run the model over all batches without computing gradients.
+    with torch.no_grad():
+        for batch in batches:
+
+            # Reset cached statistics to ensure each layer
+            # provides fresh values for the current batch.
+            for layer in bn_layers:
+                layer.batch_mean = None
+                layer.batch_var = None
+                layer.batch_size = 0
+
+            # Forward pass through the model.
+            model(batch)
+
+            # Collect statistics from every BatchNorm layer.
+            for layer in bn_layers:
+
+                batch_mean = layer.batch_mean
+                batch_var = layer.batch_var
+                n = layer.batch_size
+
+                if batch_mean is None or batch_var is None:
+                    raise RuntimeError(
+                        "A BatchNorm layer did not produce "
+                        "batch statistics during the forward pass."
+                    )
+
+                if n <= 1:
+                    raise ValueError(
+                        "Each BatchNorm layer must observe "
+                        "at least two samples per batch."
+                    )
+
+                # Store the mini-batch mean.
+                statistics[layer]["means"].append(
+                    batch_mean.detach().clone()
+                )
+
+                # Convert the biased mini-batch variance into
+                # an unbiased variance estimate.
+                unbiased_var = batch_var * n / (n - 1)
+
+                statistics[layer]["unbiased_vars"].append(
+                    unbiased_var.detach().clone()
+                )
+
+    # Replace the running statistics with population estimates.
+    with torch.no_grad():
+        for layer in bn_layers:
+
+            # Average the mini-batch means.
+            population_mean = torch.stack(
+                statistics[layer]["means"],
+                dim=0
+            ).mean(dim=0)
+
+            # Average the unbiased mini-batch variances.
+            population_var = torch.stack(
+                statistics[layer]["unbiased_vars"],
+                dim=0
+            ).mean(dim=0)
+
+            # Update the registered buffers in place.
+            layer.running_mean.copy_(population_mean)
+            layer.running_var.copy_(population_var)
+
+    # Switch the entire model to evaluation mode.
+    model.eval()
+
+    return model
+
